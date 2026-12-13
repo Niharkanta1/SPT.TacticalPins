@@ -1,0 +1,95 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>TacticalPins</AssemblyName>
+    <RootNamespace>TacticalPins</RootNamespace>
+    <Version>1.5.0</Version>
+    <AssemblyVersion>1.5.0</AssemblyVersion>
+    <FileVersion>1.5.0</FileVersion>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <SptPath Condition="'$(SptPath)' == ''">F:\SPT-5.0-BE</SptPath>
+    <Interop>$(SptPath)\BepInEx\interop</Interop>
+    <BepInExCore>$(SptPath)\BepInEx\core</BepInExCore>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx.Core">
+      <HintPath>$(BepInExCore)\BepInEx.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP">
+      <HintPath>$(BepInExCore)\BepInEx.Unity.IL2CPP.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(BepInExCore)\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(Interop)\Il2Cppmscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(Interop)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Comfort">
+      <HintPath>$(Interop)\Comfort.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Diz.Binding">
+      <HintPath>$(Interop)\Diz.Binding.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="PlayerEnums">
+      <HintPath>$(Interop)\PlayerEnums.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(Interop)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(Interop)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(Interop)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(Interop)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="ValidateSptReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(Interop)\Assembly-CSharp.dll')"
+           Text="SPT 5.0 interop assemblies not found. Set SptPath to the SPT installation directory." />
+    <Error Condition="!Exists('$(BepInExCore)\BepInEx.Unity.IL2CPP.dll')"
+           Text="BepInEx IL2CPP assemblies not found under $(BepInExCore)." />
+    <Error Condition="!Exists('$(Interop)\UnityEngine.IMGUIModule.dll')"
+           Text="Unity IMGUI interop assembly not found under $(Interop)." />
+  </Target>
+
+  <Target Name="PackageRelease" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <PackageRoot>$(ProjectDir)obj\release-package\</PackageRoot>
+      <PackagePluginDir>$(PackageRoot)BepInEx\plugins\TacticalPins\</PackagePluginDir>
+      <ReleaseArchiveDir>$(ProjectDir)artifacts\</ReleaseArchiveDir>
+      <ReleasePluginDir>$(ProjectDir)release\BepInEx\plugins\TacticalPins\</ReleasePluginDir>
+      <ReleaseArchivePath>$(ReleaseArchiveDir)TacticalPins-$(Version).zip</ReleaseArchivePath>
+    </PropertyGroup>
+
+    <RemoveDir Directories="$(PackageRoot)" />
+    <MakeDir Directories="$(PackagePluginDir);$(ReleasePluginDir);$(ReleaseArchiveDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackagePluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ReleasePluginDir)" />
+    <Delete Files="$(ReleaseArchivePath)" />
+    <ZipDirectory SourceDirectory="$(PackageRoot)" DestinationFile="$(ReleaseArchivePath)" />
+    <Message Importance="high" Text="SPT release folder: $(ReleasePluginDir)" />
+    <Message Importance="high" Text="SPT release archive: $(ReleaseArchivePath)" />
+  </Target>
+</Project>
