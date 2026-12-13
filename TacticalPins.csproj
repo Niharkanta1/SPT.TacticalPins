@@ -4,8 +4,6 @@
     <AssemblyName>TacticalPins</AssemblyName>
     <RootNamespace>TacticalPins</RootNamespace>
     <Version>1.5.0</Version>
-    <AssemblyVersion>1.5.0</AssemblyVersion>
-    <FileVersion>1.5.0</FileVersion>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
@@ -78,9 +76,9 @@
     <PropertyGroup>
       <PackageRoot>$(ProjectDir)obj\release-package\</PackageRoot>
       <PackagePluginDir>$(PackageRoot)BepInEx\plugins\TacticalPins\</PackagePluginDir>
-      <ReleaseArchiveDir>$(ProjectDir)artifacts\</ReleaseArchiveDir>
+      <ReleaseArchiveDir>$(ProjectDir)release\</ReleaseArchiveDir>
       <ReleasePluginDir>$(ProjectDir)release\BepInEx\plugins\TacticalPins\</ReleasePluginDir>
-      <ReleaseArchivePath>$(ReleaseArchiveDir)TacticalPins-$(Version).zip</ReleaseArchivePath>
+      <ReleaseArchivePath>$(ReleaseArchiveDir)TacticalPins-v$([System.String]::Copy('$(Version)').Replace('.', '-')).zip</ReleaseArchivePath>
     </PropertyGroup>
 
     <RemoveDir Directories="$(PackageRoot)" />
