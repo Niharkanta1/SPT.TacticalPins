@@ -66,8 +66,3 @@ The scanner supports world-positioned quest conditions, quest items, and
 extracts available to the local player. Conditions without a known world
 position (such as kill counters and category-only item searches) cannot be
 marked. Extracts whose game state is not yet available are not shown.
-
-The quest-target scanning logic was adapted from
-[QuestMarkers](https://github.com/maschine34675/QuestMarkers) by maschine
-under the MIT license. TacticalPins has its own SPT 5.0 plugin, HUD, marker
-rendering, and configuration.
