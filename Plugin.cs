@@ -144,7 +144,7 @@ namespace TacticalPins
             if (!showing && !togglePressed)
                 return;
 
-            if (!scanner.InBattleUi)
+            if (!scanner.InRaid)
             {
                 stopShowing(true);
                 return;
@@ -152,7 +152,7 @@ namespace TacticalPins
 
             if (togglePressed)
             {
-                if (!scanner.InRaid)
+                if (!scanner.InBattleUi)
                     return;
 
                 if (doubleTap && showing)
@@ -165,7 +165,7 @@ namespace TacticalPins
                     && activeDuration == MarkerDuration.Always
                     && markerDuration.Value == MarkerDuration.Always)
                 {
-                    stopShowing(true);
+                    stopShowing(false);
                     return;
                 }
 
@@ -183,7 +183,7 @@ namespace TacticalPins
             if (!scanner.InRaid
                 || (activeDuration != MarkerDuration.Always && Time.unscaledTime >= hideAt))
             {
-                stopShowing(true);
+                stopShowing(false);
                 return;
             }
 
@@ -236,6 +236,8 @@ namespace TacticalPins
             hud?.SetVisible(false);
             if (clearScanner)
                 scanner.Clear();
+            else
+                scanner.ClearTargets();
         }
 
         private static float durationSeconds(MarkerDuration duration)

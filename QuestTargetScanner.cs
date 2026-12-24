@@ -4,6 +4,7 @@ using Comfort.Common;
 using EFT;
 using EFT.CameraControl;
 using EFT.Interactive;
+using EFT.InventoryLogic;
 using EFT.Quests;
 using EFT.UI.Screens;
 using UnityEngine;
@@ -20,6 +21,8 @@ namespace TacticalPins
             new Dictionary<string, Vector3>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> wantedItems =
             new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly HashSet<string> ownedQuestItems =
+            new HashSet<string>(StringComparer.Ordinal);
         private readonly List<(string name, int index)> questExits =
             new List<(string, int)>();
         private readonly HashSet<string> reportedCategoryConditions =
@@ -30,6 +33,7 @@ namespace TacticalPins
         private bool warnedThisRaid;
         private bool warnedUiFailure;
         private bool warnedPlayerStateFailure;
+        private bool warnedInventoryFailure;
         private Camera cachedCamera;
 
         public QuestTargetScanner(Action<string> logDebug, Action<string> logWarning)
@@ -119,10 +123,8 @@ namespace TacticalPins
 
         public void Clear()
         {
-            targets.Clear();
+            ClearTargets();
             zonesById.Clear();
-            wantedItems.Clear();
-            questExits.Clear();
             zonesScanned = false;
             zoneScanAttempts = 0;
             scannedSceneCount = -1;
@@ -130,11 +132,20 @@ namespace TacticalPins
             warnedThisRaid = false;
             warnedUiFailure = false;
             warnedPlayerStateFailure = false;
+            warnedInventoryFailure = false;
             cachedCamera = null;
+        }
+
+        public void ClearTargets()
+        {
+            targets.Clear();
+            wantedItems.Clear();
+            questExits.Clear();
         }
 
         public void Refresh()
         {
+            var previousTargets = new List<MarkerTarget>(targets);
             targets.Clear();
             wantedItems.Clear();
             questExits.Clear();
@@ -143,7 +154,10 @@ namespace TacticalPins
                 GameWorld world = Singleton<GameWorld>.Instance;
                 Player player = world?.MainPlayer;
                 if (player == null)
+                {
+                    targets.AddRange(previousTargets);
                     return;
+                }
 
                 if (player.Side != EPlayerSide.Savage)
                 {
@@ -156,6 +170,7 @@ namespace TacticalPins
             catch (Exception ex)
             {
                 targets.Clear();
+                targets.AddRange(previousTargets);
                 if (!warnedThisRaid)
                 {
                     warnedThisRaid = true;
@@ -173,6 +188,7 @@ namespace TacticalPins
 
             if (!zonesScanned || SceneManager.sceneCount != scannedSceneCount)
                 scanZones();
+            scanOwnedQuestItems(player);
 
             foreach (Quest quest in questController.Quests)
             {
@@ -187,6 +203,33 @@ namespace TacticalPins
                 string label = quest.Template?.Name ?? "Quest";
                 foreach (Condition condition in conditions)
                     addCondition(quest, condition, label);
+            }
+        }
+
+        // Quest items live in their own raid and stash containers, not in the regular inventory.
+        private void scanOwnedQuestItems(Player player)
+        {
+            ownedQuestItems.Clear();
+            try
+            {
+                Inventory inventory = player.InventoryController?.Inventory;
+                if (inventory == null)
+                    return;
+                var items = new Il2CppSystem.Collections.Generic.List<Item>();
+                inventory.GetPlayerItemsNonAlloc(items, EPlayerItems.QuestItems);
+                foreach (Item item in items)
+                {
+                    if (item != null)
+                        ownedQuestItems.Add(item.StringTemplateId);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!warnedInventoryFailure)
+                {
+                    warnedInventoryFailure = true;
+                    logWarning("Could not read held quest items (" + ex.GetType().Name + ": " + ex.Message + ").");
+                }
             }
         }
 
@@ -235,6 +278,8 @@ namespace TacticalPins
                                 logDebug("'" + label + "' wants an item category; no world marker for that.");
                             break;
                         }
+                        if (isAlreadyFound(quest, find))
+                            break;
                         foreach (string template in find.target)
                         {
                             if (string.IsNullOrEmpty(template))
@@ -271,6 +316,62 @@ namespace TacticalPins
                 && !quest.CompletedConditions.Contains(condition))
                 return false;
             return quest.IsConditionDone(condition);
+        }
+
+        // The profile does not keep find-item completion, so a find condition reads as open
+        // again once its item is handed over. Infer it from held items and related objectives.
+        private bool isAlreadyFound(Quest quest, ConditionFindItem find)
+        {
+            foreach (string template in find.target)
+            {
+                if (!string.IsNullOrEmpty(template) && ownedQuestItems.Contains(template))
+                    return true;
+            }
+
+            if (quest.QuestStatus == EQuestStatus.AvailableForFinish && find.IsNecessary)
+                return true;
+
+            foreach (Condition other in quest.Conditions[EQuestStatus.AvailableForFinish])
+            {
+                if (other == null || other is ConditionFindItem)
+                    continue;
+                if ((usesItemOf(other, find) || isParentOf(other, find)) && isDone(quest, other))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool usesItemOf(Condition condition, ConditionFindItem find)
+        {
+            foreach (string template in find.target)
+            {
+                if (string.IsNullOrEmpty(template))
+                    continue;
+                if (condition is ConditionCompletableItem inspect && inspect.target == template)
+                    return true;
+                if (condition is ConditionMultipleTargets multiple && multiple.target != null)
+                {
+                    foreach (string target in multiple.target)
+                    {
+                        if (target == template)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool isParentOf(Condition condition, Condition child)
+        {
+            if (condition.ChildConditions == null)
+                return false;
+            string childId = child.id.ToString();
+            foreach (Condition candidate in condition.ChildConditions)
+            {
+                if (candidate != null && candidate.id.ToString() == childId)
+                    return true;
+            }
+            return false;
         }
 
         private void addZones(Condition condition, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray zoneIds, string label, string kind)
