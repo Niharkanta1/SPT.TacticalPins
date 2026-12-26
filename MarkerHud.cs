@@ -98,7 +98,7 @@ namespace TacticalPins
             visible = value;
         }
 
-        public void Update(Camera activeCamera)
+        public void SetCamera(Camera activeCamera)
         {
             camera = activeCamera;
         }

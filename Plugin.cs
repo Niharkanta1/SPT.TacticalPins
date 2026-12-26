@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Unity.IL2CPP;
@@ -53,6 +54,7 @@ namespace TacticalPins
         private int processedFrame = -1;
 
         private const float DoubleTapWindowSeconds = 0.35f;
+        private const double SlowSetupMilliseconds = 50d;
 
         public override void Load()
         {
@@ -120,7 +122,7 @@ namespace TacticalPins
                 MarkerNameDuration.FiveSeconds,
                 "Duration for showing task or extraction names after a double press.");
 
-            scanner = new QuestTargetScanner(Log.LogDebug, Log.LogWarning);
+            scanner = new QuestTargetScanner(Log.LogDebug, Log.LogInfo, Log.LogWarning);
             selector = new MarkerTargetSelector();
             Application.onBeforeRender += updateMarkers;
             Application.quitting += dispose;
@@ -132,6 +134,8 @@ namespace TacticalPins
             if (processedFrame == Time.frameCount)
                 return;
             processedFrame = Time.frameCount;
+
+            scanner.PrepareZones();
 
             bool togglePressed = toggleKey.Value.IsDown();
             float now = Time.unscaledTime;
@@ -187,6 +191,7 @@ namespace TacticalPins
                 return;
             }
 
+            long setupStart = Stopwatch.GetTimestamp();
             if (Time.unscaledTime >= nextScan)
             {
                 scanner.Refresh();
@@ -204,6 +209,10 @@ namespace TacticalPins
                 if (selectedTargets != null)
                     hud.SetTargets(selectedTargets);
             }
+
+            double setupMs = Stopwatch.GetElapsedTime(setupStart).TotalMilliseconds;
+            if (setupMs >= SlowSetupMilliseconds)
+                Log.LogInfo("Marker refresh took " + setupMs.ToString("F0") + " ms.");
 
             Camera camera = scanner.Camera;
             bool canShow = scanner.ShouldShowMarkers && camera != null;
@@ -223,7 +232,7 @@ namespace TacticalPins
                         extractionPinColor.Value,
                         whitePinColor.Value,
                         now < namesVisibleUntil);
-                    hud?.Update(camera);
+                    hud?.SetCamera(camera);
                 }
             }
         }

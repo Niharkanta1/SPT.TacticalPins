@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Comfort.Common;
 using EFT;
 using EFT.CameraControl;
@@ -14,11 +15,19 @@ namespace TacticalPins
 {
     internal sealed class QuestTargetScanner
     {
+        private const int MaxZoneScanAttempts = 3;
+        private const float ZoneRetrySeconds = 15f;
+        private const float ZonePrepareIntervalSeconds = 0.25f;
+
         private readonly Action<string> logDebug;
+        private readonly Action<string> logInfo;
         private readonly Action<string> logWarning;
         private readonly List<MarkerTarget> targets = new List<MarkerTarget>();
-        private readonly Dictionary<string, Vector3> zonesById =
+        private readonly Dictionary<string, List<TriggerWithId>> triggersById =
+            new Dictionary<string, List<TriggerWithId>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Vector3> zoneCenters =
             new Dictionary<string, Vector3>(StringComparer.Ordinal);
+        private readonly HashSet<int> scannedScenes = new HashSet<int>();
         private readonly Dictionary<string, string> wantedItems =
             new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly HashSet<string> ownedQuestItems =
@@ -27,18 +36,24 @@ namespace TacticalPins
             new List<(string, int)>();
         private readonly HashSet<string> reportedCategoryConditions =
             new HashSet<string>(StringComparer.Ordinal);
-        private bool zonesScanned;
+        private int zoneWorldId;
         private int zoneScanAttempts;
-        private int scannedSceneCount = -1;
+        private float nextZoneScanAt;
+        private float nextZonePrepareAt;
+        private bool warnedZoneFailure;
         private bool warnedThisRaid;
         private bool warnedUiFailure;
         private bool warnedPlayerStateFailure;
         private bool warnedInventoryFailure;
         private Camera cachedCamera;
 
-        public QuestTargetScanner(Action<string> logDebug, Action<string> logWarning)
+        public QuestTargetScanner(
+            Action<string> logDebug,
+            Action<string> logInfo,
+            Action<string> logWarning)
         {
             this.logDebug = logDebug;
+            this.logInfo = logInfo;
             this.logWarning = logWarning;
         }
 
@@ -124,10 +139,6 @@ namespace TacticalPins
         public void Clear()
         {
             ClearTargets();
-            zonesById.Clear();
-            zonesScanned = false;
-            zoneScanAttempts = 0;
-            scannedSceneCount = -1;
             reportedCategoryConditions.Clear();
             warnedThisRaid = false;
             warnedUiFailure = false;
@@ -161,7 +172,7 @@ namespace TacticalPins
 
                 if (player.Side != EPlayerSide.Savage)
                 {
-                    addQuestObjectives(player);
+                    addQuestObjectives(world, player);
                     addQuestItems(world, player);
                 }
 
@@ -180,14 +191,13 @@ namespace TacticalPins
             }
         }
 
-        private void addQuestObjectives(Player player)
+        private void addQuestObjectives(GameWorld world, Player player)
         {
             QuestController questController = player.QuestController as QuestController;
             if (questController?.Quests == null)
                 return;
 
-            if (!zonesScanned || SceneManager.sceneCount != scannedSceneCount)
-                scanZones();
+            updateZones(world);
             scanOwnedQuestItems(player);
 
             foreach (Quest quest in questController.Quests)
@@ -385,7 +395,7 @@ namespace TacticalPins
         private void addZone(Condition condition, string zoneId, string label, string kind)
         {
             if (string.IsNullOrEmpty(zoneId)
-                || !zonesById.TryGetValue(zoneId, out Vector3 position))
+                || !tryGetZoneCenter(zoneId, out Vector3 position))
                 return;
 
             targets.Add(new MarkerTarget
@@ -570,33 +580,158 @@ namespace TacticalPins
             }
         }
 
-        private void scanZones()
+        // Searching the whole map can stall the game for seconds, so do it behind the loading
+        // screen. If that window is missed, the search runs as soon as the raid has started.
+        public void PrepareZones()
         {
-            var boundsById = new Dictionary<string, Bounds>(StringComparer.Ordinal);
-            foreach (TriggerWithId trigger in UnityEngine.Object.FindObjectsOfType<TriggerWithId>(true))
+            float now = Time.unscaledTime;
+            if (now < nextZonePrepareAt)
+                return;
+            nextZonePrepareAt = now + ZonePrepareIntervalSeconds;
+
+            try
             {
-                if (trigger == null || string.IsNullOrEmpty(trigger.Id))
-                    continue;
-                Bounds bounds = boundsFor(trigger);
-                if (boundsById.TryGetValue(trigger.Id, out Bounds known))
+                GameWorld world = Singleton<GameWorld>.Instantiated
+                    ? Singleton<GameWorld>.Instance
+                    : null;
+                if (world == null || world is HideoutGameWorld)
                 {
-                    known.Encapsulate(bounds);
-                    boundsById[trigger.Id] = known;
+                    if (zoneWorldId != 0)
+                        resetZones(0);
+                    return;
                 }
-                else
+
+                Player player = world.MainPlayer;
+                if (player == null || player.Side == EPlayerSide.Savage)
+                    return;
+
+                AbstractGame game = Singleton<AbstractGame>.Instance;
+                bool started = game != null && game.Status == GameStatus.Started;
+                if (!started || zoneScanAttempts == 0 || world.GetInstanceID() != zoneWorldId)
+                    updateZones(world);
+            }
+            catch (Exception ex)
+            {
+                if (!warnedZoneFailure)
                 {
-                    boundsById[trigger.Id] = bounds;
+                    warnedZoneFailure = true;
+                    logWarning("Could not prepare quest zones (" + ex.GetType().Name + ": " + ex.Message + ").");
                 }
             }
+        }
 
-            zonesById.Clear();
-            foreach (KeyValuePair<string, Bounds> pair in boundsById)
-                zonesById.Add(pair.Key, pair.Value.center);
-            scannedSceneCount = SceneManager.sceneCount;
+        private void resetZones(int worldId)
+        {
+            zoneWorldId = worldId;
+            triggersById.Clear();
+            zoneCenters.Clear();
+            scannedScenes.Clear();
+            zoneScanAttempts = 0;
+            nextZoneScanAt = 0f;
+            warnedZoneFailure = false;
+        }
+
+        private void updateZones(GameWorld world)
+        {
+            int worldId = world.GetInstanceID();
+            if (worldId != zoneWorldId)
+                resetZones(worldId);
+
+            if (triggersById.Count == 0
+                && zoneScanAttempts < MaxZoneScanAttempts
+                && Time.unscaledTime >= nextZoneScanAt)
+                scanAllZones();
+            else
+                scanNewScenes();
+        }
+
+        private void scanAllZones()
+        {
             zoneScanAttempts++;
-            zonesScanned = zonesById.Count > 0 || zoneScanAttempts >= 10;
-            logDebug("Zone scan found " + zonesById.Count + " trigger ids in "
-                + scannedSceneCount + " scenes (attempt " + zoneScanAttempts + ").");
+            nextZoneScanAt = Time.unscaledTime + ZoneRetrySeconds;
+
+            long start = Stopwatch.GetTimestamp();
+            var triggers = UnityEngine.Object.FindObjectsByType<TriggerWithId>(
+                FindObjectsInactive.Include, FindObjectsSortMode.None);
+            double searchMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            foreach (TriggerWithId trigger in triggers)
+                addTrigger(trigger);
+
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded)
+                    scannedScenes.Add(scene.GetHashCode());
+            }
+
+            logInfo("Zone scan found " + triggersById.Count + " trigger ids in "
+                + scannedScenes.Count + " scenes (attempt " + zoneScanAttempts + ", search "
+                + searchMs.ToString("F0") + " ms, total "
+                + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0") + " ms).");
+        }
+
+        private void scanNewScenes()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !scannedScenes.Add(scene.GetHashCode()))
+                    continue;
+
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    if (root == null)
+                        continue;
+                    foreach (TriggerWithId trigger in root.GetComponentsInChildren<TriggerWithId>(true))
+                        addTrigger(trigger);
+                }
+            }
+        }
+
+        private void addTrigger(TriggerWithId trigger)
+        {
+            if (trigger == null)
+                return;
+            string id = trigger.Id;
+            if (string.IsNullOrEmpty(id))
+                return;
+            if (!triggersById.TryGetValue(id, out List<TriggerWithId> triggers))
+            {
+                triggers = new List<TriggerWithId>();
+                triggersById.Add(id, triggers);
+            }
+
+            triggers.Add(trigger);
+            zoneCenters.Remove(id);
+        }
+
+        // Bounds are read on first use because colliders may still be inactive during loading.
+        private bool tryGetZoneCenter(string zoneId, out Vector3 center)
+        {
+            if (zoneCenters.TryGetValue(zoneId, out center))
+                return true;
+            if (!triggersById.TryGetValue(zoneId, out List<TriggerWithId> triggers))
+                return false;
+
+            bool found = false;
+            Bounds combined = default;
+            foreach (TriggerWithId trigger in triggers)
+            {
+                if (trigger == null)
+                    continue;
+                Bounds bounds = boundsFor(trigger);
+                if (found)
+                    combined.Encapsulate(bounds);
+                else
+                    combined = bounds;
+                found = true;
+            }
+
+            if (!found)
+                return false;
+            center = combined.center;
+            zoneCenters.Add(zoneId, center);
+            return true;
         }
 
         private static Bounds boundsFor(Component trigger)

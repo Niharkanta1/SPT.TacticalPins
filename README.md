@@ -59,8 +59,9 @@ rendering.
 
 Marker updates run from Unity's before-render callback. The native HUD is an
 IL2CPP-registered Unity component, created on the first toggle inside a raid.
-Raid/player state is queried after the toggle is pressed and while markers are
-active.
+Quest zones are searched once per PMC raid while the raid is loading, because the
+search can briefly freeze the game. Other raid/player state is queried after the
+toggle is pressed and while markers are active.
 
 The scanner supports world-positioned quest conditions, quest items, and
 extracts available to the local player. Conditions without a known world
